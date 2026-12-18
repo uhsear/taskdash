@@ -601,9 +601,11 @@ def test_overlapping_wrappers_both_run_and_a_failure_keeps_its_output(tmp_path, 
     wrapper = str(tmp_path / "run_taskdash.cmd")
     env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
     env["TASKDASH_PYTHON"] = interpreter
-    first = subprocess.Popen(["cmd", "/c", wrapper, "4", "0"], stdout=subprocess.PIPE,
+    first = subprocess.Popen(["cmd", "/c", wrapper, "20", "0"], stdout=subprocess.PIPE,
                              stderr=subprocess.STDOUT, env=env)
     try:
+        # The first run must still be sleeping when the second one ends. A 4 s sleep lost that race on
+        # slow CI runners, where PowerShell and Python start-up took longer than the margin.
         subprocess.run(["powershell", "-NoProfile", "-Command", "Start-Sleep -Seconds 1.5"], check=True)
         second = subprocess.run(["cmd", "/c", wrapper, "0", "0"], capture_output=True, env=env)
     finally:
@@ -611,7 +613,7 @@ def test_overlapping_wrappers_both_run_and_a_failure_keeps_its_output(tmp_path, 
     assert first.returncode == 0 and second.returncode == 0
     assert b"another process" not in first_out + second.stdout + second.stderr
     logs = tmp_path / "Logs"
-    assert "stub ['4', '0']" in (logs / "bootstrap.log").read_text(encoding="utf-8")
+    assert "stub ['20', '0']" in (logs / "bootstrap.log").read_text(encoding="utf-8")
 
     failed = subprocess.run(["cmd", "/c", wrapper, "0", "3"], capture_output=True, env=env)
     assert failed.returncode == 3
