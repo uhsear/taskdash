@@ -6,7 +6,11 @@ All notable changes to TaskDash are listed here. The format follows
 
 ## [Unreleased]
 
-## [1.2.1] - 2026-12-18
+## [1.2.2] - 2026-12-18
+
+The tag `v1.2.1` was never published: one CI test lost a timing race on slow runners, and a
+published tag cannot move. Release 1.2.2 holds the same code as `v1.2.1`, with a wider margin in
+that test. A computer that runs 1.2.1 needs no upgrade.
 
 ### Upgrade notes
 
