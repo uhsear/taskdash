@@ -59,14 +59,25 @@ removed. That copy step is gone: the release workflow publishes to the public re
    git push origin v1.2.0
    ```
 
-2. Wait for the `release` workflow. Its jobs are `test`, `matrix`, `wheel`, `build`, `sign` and
-   `publish`. `publish` starts only after the full CI matrix passes.
+2. Wait for the `release` workflow. Its jobs are `guard`, `test`, `matrix`, `install`, `wheel`,
+   `build`, `sign`, `publish` and `verify`:
+   - `guard` fails unless the tagged commit is on `origin/main`. Push the commit to the main branch
+     before you tag it.
+   - `publish` starts only after `test`, the CI matrix, the install checks, `build` and `sign` pass.
+     The install checks include the upgrade from the previous release and the rollback to it.
+     `publish` creates the release as a draft, so nobody can download it yet.
+   - `verify` downloads the draft files and checks them as step 1 to 3 of the next part describe.
+     Only when all checks pass does it make the release public with `gh release edit --draft=false`.
+   - The build also runs `pip-audit` on `requirements.lock`. A known vulnerability fails the build.
 3. If the check of the tag against the package version fails, fix `TASKDASH_VERSION` or the tag. Delete
    the tag in the repository, then tag again.
+4. If `verify` fails, the draft stays hidden. Read the failed step, then delete the draft release and
+   the tag, fix the cause, and tag again.
 
 ## 4. Verify the release
 
-Do this from a clean folder, with the files you download from the release page.
+The `verify` job already runs steps 1 to 3 on the draft, before the release is public. Do them again
+by hand from a clean folder, with the files you download from the release page.
 
 1. Compare each file with `SHA256SUMS.txt`:
 
@@ -88,4 +99,12 @@ Do this from a clean folder, with the files you download from the release page.
 
 ## 5. After the release
 
-1. Open a new `[Unreleased]` section in `CHANGELOG.md`.
+1. Open a new `[Unreleased]` section in `CHANGELOG.md`. A test fails when the heading is missing.
+2. Update the pinned SHA-256 of the gitleaks archive in `install.yml` whenever you change the gitleaks version.
+
+## Scheduled runs
+
+`matrix.yml` runs once a week. When a scheduled run fails, `matrix-notify.yml` opens an issue named "Weekly CI matrix
+failed". GitHub disables a schedule after 60 days without activity in the repository. When the weekly
+run stops, open the Actions tab, select `ci-matrix`, and choose **Enable workflow**. The command
+`gh workflow enable matrix.yml` does the same.

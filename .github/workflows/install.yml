@@ -1,12 +1,17 @@
 # Proves a clean install works on a stock Windows runner: wheel, console script, the one-window
 # installer in check mode, offline preflight, real task registration with a stored password, a
-# fixture dry run and an offline dashboard build.
+# fixture dry run and an offline dashboard build. It also installs the previous release, checks the
+# upgrade to the new wheel in check mode, and rolls back to the previous wheel. release.yml calls
+# this file on a version tag, and the release waits for it.
 # No secret is used. Nothing here signs in to ArcGIS Online: preflight and dashboard run --offline,
 # and collect without --apply never connects.
 name: install
 
 on:
+  # Branches only: a tag push reaches this file through release.yml, and both would run it twice.
   push:
+    branches: ["**"]
+  workflow_call:
   workflow_dispatch:
 
 permissions:
@@ -140,6 +145,84 @@ jobs:
           & $env:TASKDASH_EXE dashboard --offline
           if ($LASTEXITCODE -ne 0) { throw "dashboard --offline exited $LASTEXITCODE." }
 
+      # Builds an install of the latest earlier release in its own locked folder, with a stand-in task
+      # of the name the installer looks for. Check mode must plan the upgrade to the new wheel and
+      # change nothing. Then the new wheel goes over the old one and the old wheel goes back with the
+      # rollback command of the installer, the way docs/UPGRADE.md describes.
+      - name: Upgrade in check mode and roll back from the previous release
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          $ErrorActionPreference = "Continue"
+          $current = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME } else { "" }
+          $tags = @(gh release list --exclude-pre-releases --exclude-drafts --limit 20 --json tagName --jq ".[].tagName")
+          if ($LASTEXITCODE) { throw "gh release list exited $LASTEXITCODE." }
+          $previous = $tags | Where-Object { $_ -and $_ -ne $current } | Select-Object -First 1
+          if (-not $previous) {
+            Write-Host "::notice::This repository has no earlier release that is not a pre-release, so the upgrade and rollback check is skipped."
+            exit 0
+          }
+          $old = Join-Path $env:RUNNER_TEMP "previous"
+          New-Item -ItemType Directory -Force $old | Out-Null
+          gh release download $previous --dir $old --pattern "taskdash-*-py3-none-any.whl" --pattern "requirements.lock"
+          if ($LASTEXITCODE) { throw "gh release download of $previous exited $LASTEXITCODE." }
+          $oldWheel = Get-ChildItem "$old\taskdash-*-py3-none-any.whl" | Select-Object -First 1
+          if (-not $oldWheel -or -not (Test-Path "$old\requirements.lock")) {
+            Write-Host "::notice::Release $previous has no wheel with a requirements.lock, so the upgrade and rollback check is skipped."
+            exit 0
+          }
+          $oldVersion = $oldWheel.Name.Split("-")[1]
+          $newWheel = Get-ChildItem dist\*.whl | Select-Object -First 1
+          $dir = "C:\TaskDashUpgradeCheck"
+          $py = Join-Path $dir "venv\Scripts\python.exe"
+          $exe = Join-Path $dir "venv\Scripts\taskdash.exe"
+          $config = Join-Path $dir "TaskDash.config.json"
+          # The installer refuses a folder that ordinary users can write to, so only SYSTEM and Administrators get access.
+          New-Item -ItemType Directory $dir | Out-Null
+          icacls $dir /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" | Out-Null
+          python -m venv (Join-Path $dir "venv")
+          & $py -m pip install --require-hashes -r "$old\requirements.lock"
+          if ($LASTEXITCODE) { throw "pip install of the lock of $previous exited $LASTEXITCODE." }
+          & $py -m pip install --no-deps $oldWheel.FullName
+          if ($LASTEXITCODE) { throw "pip install of $($oldWheel.Name) exited $LASTEXITCODE." }
+          Copy-Item TaskDash.config.example.json $config
+          $env:TASKDASH_HOME = $dir
+          $sums = Join-Path $newWheel.DirectoryName "SHA256SUMS.txt"
+          $hash = (Get-FileHash $newWheel.FullName -Algorithm SHA256).Hash.ToLower()
+          $lockHash = (Get-FileHash dist\requirements.lock -Algorithm SHA256).Hash.ToLower()
+          [IO.File]::WriteAllText($sums, "$hash  $($newWheel.Name)`n$lockHash  requirements.lock`n")
+          try {
+            $action = New-ScheduledTaskAction -Execute "cmd.exe" -Argument "/c exit 0"
+            Register-ScheduledTask -TaskName "TaskDash Collector" -Action $action -User "SYSTEM" | Out-Null
+            $output = powershell -NoProfile -ExecutionPolicy Bypass -File .\Install-TaskDash.ps1 -InstallDir $dir -Wheel $newWheel.FullName -TaskAccount "$env:COMPUTERNAME\ci_installer" -Upgrade 2>&1 | Out-String
+            $code = $LASTEXITCODE
+            Write-Host $output
+            if ($code -ne 0) { throw "Install-TaskDash.ps1 -Upgrade in check mode exited $code. Read its output above." }
+            if ($output -notmatch "CHECK MODE") { throw "The upgrade did not finish in check mode." }
+            if ($output -notmatch "would move TaskDash from $([regex]::Escape($oldVersion)) to|nothing to do") { throw "The upgrade check did not plan a move from $oldVersion." }
+            if ("$(& $exe --version)" -notmatch [regex]::Escape($oldVersion)) { throw "Check mode changed the installed version. It must change nothing." }
+          } finally {
+            Unregister-ScheduledTask -TaskName "TaskDash Collector" -Confirm:$false -ErrorAction SilentlyContinue
+            Remove-Item $sums -ErrorAction SilentlyContinue
+          }
+          & $py -I -m pip install --no-deps $newWheel.FullName
+          if ($LASTEXITCODE) { throw "pip install of the new wheel exited $LASTEXITCODE." }
+          & $py -I -m pip install --no-deps $oldWheel.FullName
+          if ($LASTEXITCODE) { throw "The rollback pip install of $($oldWheel.Name) exited $LASTEXITCODE." }
+          $versionOutput = & $exe --version 2>&1 | Out-String
+          Write-Host $versionOutput
+          if ($LASTEXITCODE -ne 0 -or $versionOutput -match "Traceback") { throw "taskdash --version failed after the rollback." }
+          if ($versionOutput -notmatch [regex]::Escape($oldVersion)) { throw "The rollback left $versionOutput, not $oldVersion." }
+          $preflight = & $exe preflight --offline --config $config 2>&1 | Out-String
+          $code = $LASTEXITCODE
+          Write-Host $preflight
+          if ($preflight -match "Traceback") { throw "preflight crashed after the rollback. Read the traceback above." }
+          if ($code -gt 1) { throw "preflight exited $code after the rollback. Exit 0 or 1 is expected on a runner." }
+          # A PowerShell step ends with the last native exit code, so the expected 1 must not leak out.
+          exit 0
+
   tests:
     runs-on: windows-latest
     # Three fixed-offset zones without daylight saving: UTC, UTC+1 and UTC-5. The zone is set
@@ -171,7 +254,7 @@ jobs:
         run: python -m pip install "arcgis>=2.4,<3" pytest "pyyaml>=6,<7"
 
       - name: Run the full suite
-        run: python -m pytest -q -p no:cacheprovider
+        run: python -m pytest -q -p no:cacheprovider -rs
 
   # Scans every commit of this repository for leaked credentials. The pinned binary needs no token.
   secrets-scan:
@@ -182,14 +265,15 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      # The checksums file comes from the same release, so it catches a corrupt or truncated
-      # download, not a tampered release. A failed check ends the job before anything is extracted.
+      # The expected SHA-256 is fixed here, so a changed release cannot vouch for itself. Change it
+      # with the version: copy the value of the archive from gitleaks_<version>_checksums.txt of the
+      # new release. A failed check ends the job before anything is extracted.
       - name: gitleaks over the full history
         run: |
           base=https://github.com/gitleaks/gitleaks/releases/download/v8.21.2
           archive=gitleaks_8.21.2_linux_x64.tar.gz
+          expected=5bc41815076e6ed6ef8fbecc9d9b75bcae31f39029ceb55da08086315316e3ba
           curl -sSfLO "$base/$archive"
-          curl -sSfLO "$base/gitleaks_8.21.2_checksums.txt"
-          grep " $archive\$" gitleaks_8.21.2_checksums.txt | sha256sum -c -
+          echo "$expected  $archive" | sha256sum -c -
           tar -xzf "$archive" gitleaks
           ./gitleaks git --redact --verbose .

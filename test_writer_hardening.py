@@ -1017,6 +1017,15 @@ def test_a_duplicate_key_rejection_says_so():
         common.raise_on_edit_failure(result, "adds", "TaskRuns")
 
 
+def test_an_unsafe_html_rejection_does_not_point_at_field_lengths():
+    result = {"addResults": [{"success": False, "error": {
+        "description": "Field 'description' has unsafe html content."}}]}
+    with pytest.raises(SystemExit) as caught:
+        common.raise_on_edit_failure(result, "adds", "TaskInventory")
+    message = str(caught.value)
+    assert "HTML filter" in message and "field lengths" not in message
+
+
 def test_a_failed_purge_delete_is_not_reported_as_done(monkeypatch):
     class _Table:
         def query(self, **kw):

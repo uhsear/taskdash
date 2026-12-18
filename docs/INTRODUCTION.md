@@ -152,6 +152,14 @@ sent only when `alerting.heartbeat_hour` is set. The example config sets it to 7
 
 ## Release notes
 
+### 1.2.1 (2026-12-18)
+
+Fixes and safer releases. A `<` in a task's actions no longer fails every run. A missed start shows
+a Warning only when the missed-run count rises, and the Warning clears after 24 hours. An
+unreachable network path, an odd log date or a long metric name no longer stops the hourly run. The
+heartbeat tile works with more than one computer. Each release is now checked as a draft before it
+goes public. See [CHANGELOG.md](../CHANGELOG.md).
+
 ### 1.2.0 (2026-11-23)
 
 Easier install and upkeep, and less work per hourly run. `Install-TaskDash.ps1` installs in one
@@ -228,3 +236,84 @@ See [CHANGELOG.md](../CHANGELOG.md) for the full history.
 - Run history starts at the moment the Task Scheduler event log is turned on. On a busy log, the
   first run keeps only the newest `history.first_run_max_events` events, so it can start later.
   "Keep more or less history" in `docs/CONFIGURE.md` explains how to read more.
+
+## Questions and answers
+
+### Why does a task show Warning?
+
+Task Scheduler reported a missed run or a warning result code for the task. A task with no next run
+time, when its schedule needs one, also shows Warning. No run failed, so the task counts under
+**Other warnings**, not **Failed (last run)**. Open the task in the **Task health** table and read its
+`Why` text. See "2. Read the tiles" in [USE.md](USE.md#2-read-the-tiles).
+
+### Why does the dashboard not show new data?
+
+The collector saves data once an hour, and most widgets change only when you reload the page. Reload
+the page first. Then read the **Collector heartbeat** tile. If it shows **Late** or **Down**, the
+collector stopped, and every other number is old. See "1. Check that the data is current" in
+[USE.md](USE.md#1-check-that-the-data-is-current) and "6. Check the collector itself" in
+[USE.md](USE.md#6-check-the-collector-itself).
+
+### How do I add another computer?
+
+Do not run `taskdash setup` on it. Do steps 1, 3, 4 and 5 of the install. Copy the config of the
+first computer, set `host_name_override` to `""` and give it its own health-check address. Then
+register the task and run it once. The new computer shows in the **Host** filter. See "Add another
+computer" in [INSTALL.md](INSTALL.md#add-another-computer).
+
+### What data leaves the computer?
+
+TaskDash sends task names, task descriptions, computer names, schedules, run results, metric numbers and short error text to your
+ArcGIS Online organization. By default, it hides command lines, account names, paths and log
+samples, and it removes secrets from the free text. If you turn on alerts, it also sends e-mail
+through your mail server. If you set `alerting.healthcheck_url`, it pings that address and sends no
+data. TaskDash has no update check and no telemetry. See "Privacy switches" in
+[CONFIGURE.md](CONFIGURE.md#privacy-switches) and "Endpoints it contacts" in [APPROVAL.md](APPROVAL.md).
+
+### How do I mute a task?
+
+Add an entry to `alerting.maintenance_windows`. A window with a start and an end time holds the
+alerts for a planned job. An entry with `"end": null` mutes the task until you delete the entry.
+The task still shows on the dashboard, and its `Why` text says it is muted. See "Mute one task
+until you remove the entry" in [CONFIGURE.md](CONFIGURE.md#mute-one-task-until-you-remove-the-entry).
+
+### How do I upgrade?
+
+Download the new release files, then run the installer with `-Upgrade`. Run it first without
+`-Apply` to check the change. If the new release fails, you can roll back. See "Upgrade" and
+"Roll back" in [UPGRADE.md](UPGRADE.md#upgrade).
+
+### What does Workflow Metrics mean?
+
+The **Workflow Metrics** tab charts the numbers that your task scripts write to their log files, such
+as records processed or run time. A task can end with no error and still process less data than
+usual. The tab shows that. To make a script report a number, print a line that starts with
+`TASKDASH` and holds `key=value` pairs. See "Write a metric line" in
+[CONFIGURE.md](CONFIGURE.md#write-a-metric-line) and the tab in [USE.md](USE.md#part-2-reliability-over-time-for-the-manager).
+
+### How long does TaskDash keep the history?
+
+By default, it keeps 90 days of runs and of metrics, and 365 days of changes. Use the
+`retention` keys to change this. See "Keep more or less history" in
+[CONFIGURE.md](CONFIGURE.md#keep-more-or-less-history).
+
+### Who can see the dashboard?
+
+Setup shares the dashboard only with the viewers group. Its default title is `<prefix>TaskDash
+viewers`, and `--group-title` sets another title. The owner of the items can also see it. Each viewer signs in to ArcGIS Online first. The code refuses to share any item with everyone. See "Give people access" in
+[CONFIGURE.md](CONFIGURE.md#give-people-access).
+
+### Does TaskDash change my tasks?
+
+No. It never changes your other tasks. It reads the Task Scheduler, the event log and the log files.
+The install registers one task of its own, `TaskDash Collector`. The command `taskdash preflight
+--as-task --apply` also registers a temporary task and removes it again. The `--enable-event-log --apply`
+switch of `taskdash preflight` turns on the Task Scheduler event log. TaskDash also writes to ArcGIS
+Online and to its own folder. Without `--apply`, a command writes nothing to ArcGIS Online.
+
+### How do I report a bug?
+
+Open an issue in the public repository. Give the version from `taskdash --version`, the steps that
+show the problem and the failing line from `taskdash status` or `taskdash preflight`. First remove
+host names, account names and paths. Report a vulnerability through [SECURITY.md](../SECURITY.md),
+not as an issue. Look up an error message in [TROUBLESHOOTING.md](TROUBLESHOOTING.md) first.

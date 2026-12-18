@@ -14,6 +14,7 @@ import ntpath
 import os
 import re
 import shlex
+import threading
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -972,18 +973,20 @@ def build_attention_reason(
     next_run_in_hours: Optional[float],
     missing_next_run_expected: bool,
     overdue_grace_hours: float = 0.0,
+    new_missed: bool = False,
 ) -> str:
     """Why the task needs a look, or "" when it does not. publish prepends a run failure or a
     STUCK/BLOCKED warning to this text, so it must never hold a success or "running" sentence:
     that produced "...failed to start; The operation completed successfully." Hours use the
     common short_duration ("overdue by 3.2 h") so one value reads the same everywhere.
+    new_missed: number_of_missed_runs is the rise since the saved baseline, not the lifetime count.
     """
     reasons: List[str] = []
     missed_runs = number_of_missed_runs or 0
 
     if missed_runs > 0:
         # wording-13: "1 missed run(s)" read oddly for the (usual) case of exactly one.
-        reasons.append(f"{missed_runs} missed run" + ("" if missed_runs == 1 else "s"))
+        reasons.append(f"{missed_runs} {'new ' if new_missed else ''}missed run" + ("" if missed_runs == 1 else "s"))
     if next_run_in_hours is not None and next_run_in_hours < -overdue_grace_hours:
         reasons.append(f"Next run is overdue by {short_duration(abs(next_run_in_hours) * 3600)}")
     if missing_next_run_expected:
@@ -1069,6 +1072,49 @@ def _against_start_in(path: str, working_dir: str) -> Optional[str]:
     return ntpath.join(working_dir, path) if working_dir else None
 
 
+PATH_CHECK_TIMEOUT_SECONDS = 5.0
+SCRIPT_READ_LIMIT = 64 * 1024
+
+
+# Drives and shares whose path check timed out in this run. A dead share would otherwise cost the
+# full timeout once for every path of every task on it.
+_HUNG_ROOTS: set = set()
+
+
+def _exists_within_timeout(exists: Callable[[str], bool], path: str) -> bool:
+    """An unreachable UNC or mapped drive can block exists() for minutes. A path check that
+    does not answer in time is unknown, so it counts as present and raises no warning. Later
+    checks on a share or drive that timed out are skipped the same way."""
+    root = ntpath.splitdrive(path)[0].lower()
+    if root in _HUNG_ROOTS:
+        return True
+    timed_out, answer = _run_with_timeout(lambda: bool(exists(path)))
+    if timed_out and root:
+        _HUNG_ROOTS.add(root)
+    return True if answer is None else answer
+
+
+def _call_within_timeout(call: Callable[[], Any]) -> Any:
+    """Result of call(), or None when it does not finish in time or raises OSError."""
+    return _run_with_timeout(call)[1]
+
+
+def _run_with_timeout(call: Callable[[], Any]) -> Tuple[bool, Any]:
+    """(timed_out, result). The result is None when call() timed out or raised OSError."""
+    box: List[Any] = []
+
+    def run() -> None:
+        try:
+            box.append(call())
+        except OSError:
+            pass
+
+    worker = threading.Thread(target=run, daemon=True)
+    worker.start()
+    worker.join(PATH_CHECK_TIMEOUT_SECONDS)
+    return worker.is_alive(), (box[0] if box else None)
+
+
 def check_broken_action_targets(
     row: Dict[str, Any], exists: Callable[[str], bool] = os.path.exists, hide_paths: bool = False
 ) -> List[str]:
@@ -1095,17 +1141,17 @@ def check_broken_action_targets(
         executable = os.path.expandvars(strip_wrapping_quotes(raw_executable))
         if executable and ntpath.dirname(executable):
             resolved = _against_start_in(executable, working_dir)
-            if resolved is not None and not exists(resolved):
+            if resolved is not None and not _exists_within_timeout(exists, resolved):
                 warnings.append(f"interpreter/executable not found: {shown(resolved)}")
 
         script_path, _ = classify_command_target(raw_executable, arguments)
         script_path = os.path.expandvars(script_path) if script_path else script_path
         if script_path and script_path != executable:
             resolved = _against_start_in(script_path, working_dir)
-            if resolved is not None and not exists(resolved):
+            if resolved is not None and not _exists_within_timeout(exists, resolved):
                 warnings.append(f"script not found: {shown(resolved)}")
 
-        if working_dir and not exists(working_dir):
+        if working_dir and not _exists_within_timeout(exists, working_dir):
             warnings.append(f"working directory not found: {shown(working_dir)}")
 
     return list(dict.fromkeys(warnings))
@@ -1114,17 +1160,26 @@ def check_broken_action_targets(
 ARCPY_IMPORT_RE = re.compile(r"^\s*(?:import|from)\s+arcpy\b", re.MULTILINE)
 
 
+def _read_script_head(path: str) -> str:
+    with open(path, "rb") as handle:
+        # One byte past the limit tells the caller the file was cut short.
+        return handle.read(SCRIPT_READ_LIMIT + 1).decode("utf-8", errors="replace")
+
+
 def script_imports_arcpy(script_path: Any,
-                         read: Callable[[str], str] = lambda p: Path(p).read_text(
-                             encoding="utf-8", errors="replace")) -> Optional[bool]:
-    """True/False when the script can be read, None when it cannot (then assume it might)."""
+                         read: Callable[[str], str] = _read_script_head) -> Optional[bool]:
+    """True/False when the script can be read, None when it cannot (then assume it might).
+    Only the first 64 KB is read, so a huge file or a slow share cannot stall the run.
+    A longer file with no import in that part is unknown (None), not False."""
     path = os.path.expandvars(strip_wrapping_quotes(script_path))
     if not path.lower().endswith((".py", ".pyw")):
         return None
-    try:
-        return bool(ARCPY_IMPORT_RE.search(read(path)))
-    except OSError:
+    text = _call_within_timeout(lambda: read(path))
+    if text is None:
         return None
+    if ARCPY_IMPORT_RE.search(text):
+        return True
+    return None if len(text.encode("utf-8", errors="replace")) > SCRIPT_READ_LIMIT else False
 
 
 def check_logon_type_drift(
@@ -1551,6 +1606,54 @@ def _settings_detail(settings: str, reason: str, task: str) -> str:
     return text[:SETTINGS_DETAIL_LENGTH - 1].rstrip() + "\u2026"
 
 
+MISSED_HOLD_HOURS = 24.0
+
+
+def update_missed_state(
+    raw_tasks: List[Dict[str, Any]],
+    state: Optional[Dict[str, Any]],
+    now: datetime,
+    hold_hours: float = MISSED_HOLD_HOURS,
+) -> Tuple[Dict[str, int], Dict[str, Any]]:
+    """Return (rise per flagged task_full_name, new state to save).
+
+    NumberOfMissedRuns is a lifetime counter whose reset rule Microsoft does not document, so
+    one old miss would hold a task in Warning forever. A task is flagged only when its count
+    rises above the saved count, and the flag clears hold_hours after the last rise or when the
+    count falls to 0. A rise inside the window adds to the shown rise and restarts the window. A task with no saved count is a baseline (first run, new task): never flagged.
+    state is {task_full_name: {"count": int, "rise": int, "flagged_utc": iso or ""}}; a
+    malformed state or entry reads as no baseline.
+    """
+    old = state if isinstance(state, dict) else {}
+    # A partial collection must not drop the baseline of a task it did not return.
+    new_state: Dict[str, Any] = {k: v for k, v in old.items() if isinstance(v, dict)}
+    rises: Dict[str, int] = {}
+    for raw in raw_tasks:
+        key = normalize_text(raw.get("task_full_name"))
+        if not key:
+            continue
+        count = safe_int(raw.get("number_of_missed_runs")) or 0
+        entry = old.get(key)
+        prior = safe_int(entry.get("count")) if isinstance(entry, dict) else None
+        rise, flagged_utc = 0, ""
+        if prior is not None:
+            # A flag time in the future (clock change, bad file) reads as no flag.
+            since = parse_iso_datetime(entry.get("flagged_utc"))
+            held = bool(since and timedelta(0) <= now - since < timedelta(hours=hold_hours))
+            held_rise = (safe_int(entry.get("rise")) or 0) if held else 0
+            if count > prior or 0 < count < prior:
+                # count < prior: the counter reset and then missed again, so count is the new rise.
+                # A rise inside the window adds to it and restarts the window.
+                rise = held_rise + (count - prior if count > prior else count)
+                flagged_utc = now.isoformat()
+            elif count == prior and held:
+                rise, flagged_utc = held_rise, entry["flagged_utc"]
+        new_state[key] = {"count": count, "rise": rise, "flagged_utc": flagged_utc}
+        if rise > 0:
+            rises[key] = rise
+    return rises, new_state
+
+
 def build_inventory_rows(
     raw_tasks: List[Dict[str, Any]],
     *,
@@ -1561,8 +1664,12 @@ def build_inventory_rows(
     interactive_required_pattern: str = DEFAULT_INTERACTIVE_REQUIRED_PATTERN,
     exists: Callable[[str], bool] = os.path.exists,
     hide_paths: bool = False,
+    missed_rises: Optional[Dict[str, int]] = None,
 ) -> List[Dict[str, Any]]:
-    """hide_paths: the caller's privacy.hide_paths (taskdash_publish.privacy_hides decides it)."""
+    """hide_paths: the caller's privacy.hide_paths (taskdash_publish.privacy_hides decides it).
+    missed_rises: the first value of update_missed_state. None keeps the old rule (any lifetime
+    missed run is a Warning); a dict flags only the tasks named in it.
+    """
     audit_dt = audit_dt or utc_now()
     rows: List[Dict[str, Any]] = []
 
@@ -1586,6 +1693,10 @@ def build_inventory_rows(
         state = normalize_text(raw.get("state"))
         result_code = safe_int(raw.get("last_task_result"))
         missed_runs = safe_int(raw.get("number_of_missed_runs")) or 0
+        flagged_missed = (
+            missed_runs if missed_rises is None
+            else missed_rises.get(normalize_text(raw.get("task_full_name")), 0)
+        )
 
         last_run_dt = parse_iso_datetime(raw.get("last_run_time"))
         next_run_dt = parse_iso_datetime(raw.get("next_run_time"))
@@ -1597,7 +1708,7 @@ def build_inventory_rows(
         )
 
         health = get_health_status(
-            enabled, state, result_code, missed_runs,
+            enabled, state, result_code, flagged_missed,
             raw.get("next_run_time"), audit_dt, schedule_bucket,
             overdue_grace_minutes=row_grace_minutes,
         )
@@ -1606,7 +1717,8 @@ def build_inventory_rows(
             expects_next_run(schedule_bucket) and next_run_dt is None and normalize_text(state).lower() != "running"
         )
         attention_reason = build_attention_reason(
-            health, result_text, missed_runs, next_run_in_hours, missing_next_run, grace_hours
+            health, result_text, flagged_missed, next_run_in_hours, missing_next_run, grace_hours,
+            new_missed=missed_rises is not None,
         )
         # A disabled task has no obligation to run, so a stale next_run_time is not overdue.
         # The grace window absorbs collection latency (event query + PowerShell startup) so a

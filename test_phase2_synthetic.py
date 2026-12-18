@@ -221,10 +221,11 @@ def test_deny_scan_finds_nothing_in_the_synthetic_fixture(capsys):
 
 def test_deny_scan_reports_one_planted_hit_with_file_and_line(tmp_path, capsys):
     planted = tmp_path / "note.txt"
-    planted.write_text("clean line\nsee the " + "Mar" + "ion share\nclean again\n", encoding="utf-8")
+    term = deny_scan.GENERIC_DENY[0]  # built from the list so this file does not trip the deny gate
+    planted.write_text(f"clean line\nsee the main{term.upper()} share\nclean again\n", encoding="utf-8")
     assert deny_scan.main([str(tmp_path)]) == 1
     captured = capsys.readouterr()
-    assert captured.out.strip() == f"{planted}:2: " + "mar" + "ion"
+    assert captured.out.strip() == f"{planted}:2: {term}"
     assert "1 hit(s)" in captured.err
 
 
@@ -254,6 +255,11 @@ def test_deny_scan_prints_a_private_term_by_position_not_by_name(tmp_path, capsy
 
 def test_deny_scan_reads_a_utf16_file(tmp_path, capsys):
     target = tmp_path / "a.ps1"
-    target.write_bytes(("see the " + "Mar" + "ion share\n").encode("utf-16"))
+    target.write_bytes(f"see the main{deny_scan.GENERIC_DENY[0]} share\n".encode("utf-16"))
     assert deny_scan.main([str(target)]) == 1
     capsys.readouterr()
+
+
+def test_the_public_deny_list_names_no_organization():
+    # Organization terms are passed by path from the private list; the public list stays generic.
+    assert len(deny_scan.GENERIC_DENY) == 1 and deny_scan.GENERIC_DENY[0].startswith(".")

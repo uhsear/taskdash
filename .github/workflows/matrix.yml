@@ -3,7 +3,9 @@
 # daylight-saving time zones, and a 500-task synthetic host. It runs once a week, on demand, and as
 # the matrix job of release.yml, which makes the release wait for it. It does not run on every push,
 # because it starts 14 Windows jobs. It uses no secret and never
-# signs in to ArcGIS Online: a dry run never connects.
+# signs in to ArcGIS Online: a dry run never connects. A failed weekly run is reported by
+# matrix-notify.yml, a separate file, because a job here that asks for more than `contents: read`
+# makes GitHub reject the call from release.yml.
 #
 # Runner images: windows-2019 is not listed. GitHub retired that image on 30 June 2025, and a job
 # that asks for it no longer starts. windows-latest points at windows-2025. Check the current

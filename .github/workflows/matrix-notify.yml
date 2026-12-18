@@ -1,0 +1,29 @@
+# A weekly failure has no pull request to show it, so this workflow opens an issue. It is a file of
+# its own because release.yml calls matrix.yml with `contents: read` only, and GitHub rejects a
+# called workflow that has a job asking for more. A call from release.yml does not start this file,
+# because only a direct run of ci-matrix triggers it, and the check below needs the schedule event.
+# This is the only job that can write issues.
+name: ci-matrix-notify
+
+on:
+  workflow_run:
+    workflows: [ci-matrix]
+    types: [completed]
+
+permissions:
+  contents: read
+
+jobs:
+  notify:
+    if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.event == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN_URL: ${{ github.event.workflow_run.html_url }}
+    steps:
+      - name: Open an issue for the failed weekly run
+        run: gh issue create --title "Weekly CI matrix failed" --body "The scheduled ci-matrix run failed. Read the failed jobs at $RUN_URL, fix the cause, and close this issue."

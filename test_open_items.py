@@ -579,10 +579,19 @@ def test_only_the_prod_apply_publish_pings_the_healthcheck(tmp_path, monkeypatch
 
 PRO_PYTHON = Path(r"C:\Program Files\ArcGIS\Pro\bin\Python\envs\arcgispro-py3\python.exe")
 
+# The wrapper runs the interpreter in TASKDASH_PYTHON when it is set. The stub scripts need only the
+# standard library, so the runner's own python runs them on every CI leg; the Pro case may skip.
+def wrapper_interpreters(test):
+    test = pytest.mark.parametrize("interpreter", [
+        pytest.param(sys.executable, id="runner-python"),
+        pytest.param(str(PRO_PYTHON), id="pro-python", marks=pytest.mark.skipif(
+            not PRO_PYTHON.exists(), reason="ArcGIS Pro's python is not installed")),
+    ])(test)
+    return pytest.mark.skipif(sys.platform != "win32", reason="run_taskdash.cmd needs cmd.exe")(test)
 
-@pytest.mark.skipif(sys.platform != "win32" or not PRO_PYTHON.exists(),
-                    reason="run_taskdash.cmd needs cmd.exe and ArcGIS Pro's python")
-def test_overlapping_wrappers_both_run_and_a_failure_keeps_its_output(tmp_path):
+
+@wrapper_interpreters
+def test_overlapping_wrappers_both_run_and_a_failure_keeps_its_output(tmp_path, interpreter):
     """cmd opens a redirect target exclusively: with one shared bootstrap.log the second
     instance printed 'being used by another process', never ran python, and exited 0."""
     shutil.copy(HERE / "run_taskdash.cmd", tmp_path)
@@ -591,6 +600,7 @@ def test_overlapping_wrappers_both_run_and_a_failure_keeps_its_output(tmp_path):
         "time.sleep(float(sys.argv[1]))\nsys.exit(int(sys.argv[2]))\n", encoding="utf-8")
     wrapper = str(tmp_path / "run_taskdash.cmd")
     env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+    env["TASKDASH_PYTHON"] = interpreter
     first = subprocess.Popen(["cmd", "/c", wrapper, "4", "0"], stdout=subprocess.PIPE,
                              stderr=subprocess.STDOUT, env=env)
     try:
@@ -610,9 +620,8 @@ def test_overlapping_wrappers_both_run_and_a_failure_keeps_its_output(tmp_path):
     assert not [p for p in logs.glob("bootstrap_*.log") if "FAIL" not in p.name]
 
 
-@pytest.mark.skipif(sys.platform != "win32" or not PRO_PYTHON.exists(),
-                    reason="run_taskdash.cmd needs cmd.exe and ArcGIS Pro's python")
-def test_wrappers_started_in_the_same_second_get_distinct_bootstrap_logs(tmp_path):
+@wrapper_interpreters
+def test_wrappers_started_in_the_same_second_get_distinct_bootstrap_logs(tmp_path, interpreter):
     """cmd seeds %RANDOM% from the clock in whole seconds, so a stamp+%RANDOM% name collided
     for two wrappers launched together and the second never ran python."""
     shutil.copy(HERE / "run_taskdash.cmd", tmp_path)
@@ -621,6 +630,7 @@ def test_wrappers_started_in_the_same_second_get_distinct_bootstrap_logs(tmp_pat
         encoding="utf-8")
     wrapper = str(tmp_path / "run_taskdash.cmd")
     env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+    env["TASKDASH_PYTHON"] = interpreter
     procs = [subprocess.Popen(["cmd", "/c", wrapper, str(n)], stdout=subprocess.PIPE,
                               stderr=subprocess.STDOUT, env=env) for n in range(3)]
     outs = [p.communicate(timeout=60)[0] for p in procs]

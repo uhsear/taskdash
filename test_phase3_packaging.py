@@ -201,6 +201,7 @@ def test_the_private_rules_profile_is_not_a_data_file():
 def test_the_guides_ship_in_the_wheel_so_a_message_can_point_at_them():
     data = _pyproject()["tool"]["setuptools"]["data-files"]
     assert data["share/taskdash/docs"] == ["docs/*.md"]
+    assert data["share/taskdash/docs/images"] == ["docs/images/*.png"]
     assert {"SECURITY.md", "CHANGELOG.md"} <= set(data["share/taskdash"])
 
 

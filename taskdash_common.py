@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
 # Shown in the dashboard's About panel and the wheel name; release.yml checks it against the tag.
-TASKDASH_VERSION = "1.2.0"
+TASKDASH_VERSION = "1.2.1"
 # Bump when TABLE_SPECS or TABLE_INDEXES change. A service stamped with a newer number was
 # migrated by a newer TaskDash, which this one may write wrongly.
 SCHEMA_VERSION = 2
@@ -1389,7 +1389,7 @@ def apply_edits_chunked(
 
             def send(kind=kind, state=state):
                 result = table.edit_features(**{kind: [{"attributes": r} for r in state["rows"]]})
-                raise_on_edit_failure(result, kind, label)
+                raise_on_edit_failure(result, kind, label, state["rows"])
                 return result
 
             def before_retry(kind=kind, state=state):
@@ -1451,16 +1451,27 @@ def _delete_chunked(table: Any, deletes: List[int], chunk_size: int, label: str)
     return deleted
 
 
-def raise_on_edit_failure(result: Any, kind: str, label: str) -> None:
+def raise_on_edit_failure(result: Any, kind: str, label: str,
+                          rows: Optional[Sequence[Dict[str, Any]]] = None) -> None:
+    """Fail closed on the first refused row. rows, when given, is what was sent for this kind,
+    in order: the service answers per row in that order, so the message can name the task."""
     key = {"adds": "addResults", "updates": "updateResults", "deletes": "deleteResults"}[kind]
-    for entry in (result or {}).get(key, []) or []:
+    for position, entry in enumerate((result or {}).get(key, []) or []):
         if not entry.get("success", True):
             error = entry.get("error", {})
             text = normalize_text(error.get("description") or error)
-            hint = ("-- a row with this key already exists (unique index). The next run matches "
-                    "it and updates it instead; if this repeats, look for a key written twice."
-                    if "duplicate key" in text.lower()
-                    else "-- check field lengths and types against the table schema.")
+            sent = rows[position] if rows is not None and position < len(rows) else {}
+            task = normalize_text(sent.get("task_full_name")) if isinstance(sent, dict) else ""
+            if task:
+                text = f"{text} (task {task})"
+            if "duplicate key" in text.lower():
+                hint = ("-- a row with this key already exists (unique index). The next run matches "
+                        "it and updates it instead; if this repeats, look for a key written twice.")
+            elif "unsafe html" in text.lower():
+                hint = ("-- the service refused a text value that its HTML filter would change. "
+                        "Read the field name in the error and remove any '<' markup from that task text.")
+            else:
+                hint = "-- check field lengths and types against the table schema."
             raise SystemExit(f"{label} {kind} failed: {text} {hint}\n"
                              + see_troubleshooting("ArcGIS refused a write"))
 
@@ -1589,7 +1600,9 @@ def load_mail_settings(config: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         return None
     try:
         mail = json.loads(path.read_text(encoding="utf-8-sig")).get("email settings", {})
-    except (OSError, ValueError) as exc:
+        if not isinstance(mail, dict):
+            raise ValueError('"email settings" is not an object')
+    except (OSError, ValueError, AttributeError) as exc:
         emit(f"WARNING: could not read mail config ({exc}). {_CANNOT_ALERT}")
         return None
     if not mail.get("smtp server") or not mail.get("from address"):

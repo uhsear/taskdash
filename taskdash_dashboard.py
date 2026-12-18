@@ -1185,10 +1185,13 @@ def heartbeat_source_script(portal_url: str, item_id: str, layer_id: int,
         + 'var ms = null;\n'
         'var oldest = null;\n'
         'var silent = {};\n'
+        'var silentCount = 0;\n'
         'for (var f in Filter(fs, "collected_at_utc IS NOT NULL")) {\n'
         '  var key = Lower(Text(f["host_name"]));\n'
         '  var t = Number(f["collected_at_utc"]);\n'
-        '  if (!HasKey(live, key)) { silent[key] = true; }\n'
+        # A running counter, not Count(Keys(silent)): that term broke the data source on a
+        # two-computer service. HasKey keeps a computer with several rows counted once.
+        '  if (!HasKey(live, key) && !HasKey(silent, key)) { silent[key] = true; silentCount += 1; }\n'
         '  if (IsEmpty(ms) || t < ms) { ms = t; oldest = Text(f["host_name"]); }\n'
         '}\n'
         + _single_feature_script(
@@ -1196,7 +1199,7 @@ def heartbeat_source_script(portal_url: str, item_id: str, layer_id: int,
             f' {{name: {_s(HEARTBEAT_HOST_FIELD)}, alias: "Oldest computer", type: "esriFieldTypeString"}},'
             f' {{name: {_s(HEARTBEAT_SILENT_FIELD)}, alias: "Silent computers", type: "esriFieldTypeInteger"}}',
             f'{HEARTBEAT_SOURCE_FIELD}: ms, {HEARTBEAT_HOST_FIELD}: oldest, '
-            f'{HEARTBEAT_SILENT_FIELD}: Count(Keys(silent))')
+            f'{HEARTBEAT_SILENT_FIELD}: silentCount')
     )
 
 

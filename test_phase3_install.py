@@ -317,9 +317,9 @@ def test_release_workflow_builds_on_tags_and_passes_the_tag_only_by_environment(
                    "GH_TOKEN: ${{ github.token }}", "gh release create $env:TAG", "--prerelease"):
         assert needle in text, needle
     assert "secrets." not in text
-    # The tag is set as TAG once per job that needs it (build, publish) and never pasted into a script.
-    assert text.count("${{ github.ref_name }}") == 2
-    assert text.count("TAG: ${{ github.ref_name }}") == 2
+    # The tag is set as TAG once per job that needs it (wheel, publish, verify) and never pasted into a script.
+    assert text.count("${{ github.ref_name }}") == 3
+    assert text.count("TAG: ${{ github.ref_name }}") == 3
 
 def test_the_ci_leg_runs_in_the_zone_it_names():
     """A leg that silently stayed in UTC would prove nothing about time-zone handling. Only the CI

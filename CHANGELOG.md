@@ -6,6 +6,54 @@ All notable changes to TaskDash are listed here. The format follows
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-12-18
+
+### Upgrade notes
+
+This release does not change the schema. Reinstall the wheel as `docs/UPGRADE.md` describes. Then
+run `taskdash dashboard --target prod --apply` once to get the corrected heartbeat tile. The rebuild
+replaces hand edits.
+
+The first run after the upgrade writes a new state file, `missed_state.json`, beside
+`metrics_state.json`. That run takes each task's missed-run count as the baseline, so no task shows a
+missed-run Warning on it.
+
+### Changed
+
+- A missed start now shows a Warning only when the task's missed-run count rises. The Warning clears
+  24 hours after the last rise. Before, one missed start kept a task in Warning until Windows reset
+  the counter.
+- A failed check of a broken action target now gives up after 5 seconds per path. Later checks on
+  the same drive or share are skipped. An unreachable network path no longer stalls the run.
+- The arcpy check reads at most the first 64 KB of a script.
+
+### Fixed
+
+- A task whose actions or notes held a `<` failed every run with "unsafe html content". TaskDash now
+  stores each `<` as `‹`, except its own `<redacted>` marker. A refusal that still happens names the
+  field and the task.
+- A log line with a date before 1970 or far in the future ended the whole run. TaskDash now skips
+  that line, and a log that still fails is skipped with a `WARNING` that names the task.
+- A metric key longer than 150 characters failed the metrics upload every hour. TaskDash now cuts
+  the key and adds a short hash, so two keys stay distinct.
+- A malformed `email settings` value ended the alert path. It now gives the "could not read mail
+  config" warning.
+- The heartbeat tile showed "Data source does not exist or is inaccessible" on a dashboard with more
+  than one computer.
+- Two preflight messages now say what to do: the privilege check that cannot read the privileges,
+  and a check that stops unexpectedly.
+- The wheel now ships the screenshots that `docs/USE.md` shows.
+
+### Security
+
+- The release workflow now publishes only a tag on the main branch. It waits for the install,
+  upgrade and rollback checks. It creates the release as a draft, checks every file against
+  `SHA256SUMS.txt` and the Sigstore bundles, runs the installer in check mode, and only then makes
+  the release public.
+- The build audits the locked dependencies with `pip-audit`, and Dependabot proposes updates
+  weekly.
+- The public deny list no longer names an organization. Those terms are in the private list only.
+
 ## [1.2.0] - 2026-11-23
 
 ### Upgrade notes

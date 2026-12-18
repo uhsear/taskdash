@@ -47,6 +47,40 @@ The dashboard has three tabs:
 | **Workflow Metrics** | The numbers that the task scripts write to their logs, such as record counts. |
 | **Collector & Changes** | The collector's own runs, the recent changes to tasks and the setting notes. |
 
+The pictures below show each tab with invented data. A number in a picture matches the list under it.
+
+**Overview** tab:
+
+![The Overview tab with six numbered parts](images/taskdash-overview.png)
+
+1. The **Filters** panel.
+2. The tiles. They count tasks and ignore every filter.
+3. The **Collector heartbeat** tile.
+4. The **Task health** table. Select a row to fill the two parts below it.
+5. **Task detail** for the selected row.
+6. The failed runs and the two charts.
+
+**Workflow Metrics** tab:
+
+![The Workflow Metrics tab with five numbered parts](images/taskdash-workflow-metrics.png)
+
+1. The **Filters** panel. The **Metric** picker works on this tab.
+2. **Metric change** compares the latest value of each metric with its usual value. A flag marks a
+   large change. Select a row to see its trend.
+3. **Metric range** gives the lowest, average and highest value of each metric.
+4. **Metric trend** draws the metric that you selected in **Metric change**.
+5. **Latest metric values** lists the newest values.
+
+**Collector & Changes** tab:
+
+![The Collector & Changes tab with five numbered parts](images/taskdash-collector-changes.png)
+
+1. The **Collector heartbeat** tile.
+2. **Collector runs** lists the runs of the collector. A failed run shows its error.
+3. **Recent changes** lists new, removed and changed tasks, and tasks that started or stopped failing.
+4. **Setting notes** lists risks in the setup of a task.
+5. **About TaskDash** explains the widgets.
+
 The **Filters** panel is at the left edge. It has five pickers: **Host**, **Task**,
 **Status (Overview and Setting notes)**, **Schedule (Overview and Setting notes)** and
 **Metric (Workflow Metrics)**. A picker changes the tables, lists and charts that its label names.
@@ -147,6 +181,8 @@ Read the three parts as follows:
     still going.
   - **Warning:** Task Scheduler reports a missed run or a warning result code. A task with no next
     run time, when its schedule needs one, is also here.
+    TaskDash shows the missed-run Warning when the missed-run count rises. It clears the Warning
+    24 hours after the last rise.
 
 A **Disabled** task never shows as failed. If a disabled task must run, enable it in Task Scheduler.
 

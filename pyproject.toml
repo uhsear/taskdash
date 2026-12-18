@@ -76,4 +76,5 @@ version = {attr = "taskdash_common.TASKDASH_VERSION"}
 ]
 # The guides link each other, and SECURITY.md and CHANGELOG.md as ../, so this layout keeps the links working.
 "share/taskdash/docs" = ["docs/*.md"]
+"share/taskdash/docs/images" = ["docs/images/*.png"]
 "share/taskdash/rules" = ["rules/default.json"]

@@ -21,8 +21,8 @@ def test_heartbeat_keeps_a_silent_computer_in_the_oldest_time_and_counts_it():
     # Every computer sets the oldest time; the 7-day window only decides who is silent.
     assert "if (IsEmpty(ms) || t < ms) { ms = t;" in loop
     assert "HasKey(live" not in loop.split("if (IsEmpty(ms)")[1]
-    assert "if (!HasKey(live, key)) { silent[key] = true; }" in loop
-    assert "silent_count: Count(Keys(silent))" in script
+    assert "if (!HasKey(live, key) && !HasKey(silent, key)) { silent[key] = true; silentCount += 1; }" in loop
+    assert "silent_count: silentCount" in script
 
 
 def test_heartbeat_source_returns_the_oldest_computer_name_and_declares_every_field():

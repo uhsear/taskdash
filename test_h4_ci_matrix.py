@@ -66,7 +66,9 @@ def test_every_checkout_drops_the_token_and_the_workflow_can_only_read():
 
 def test_the_workflow_uses_no_secret_and_never_applies():
     text = WORKFLOW.read_text(encoding="utf-8")
-    assert "secrets." not in text and "--apply" not in text and "GH_TOKEN" not in text
+    assert "secrets." not in text and "--apply" not in text
+    # No job here gets a token. The failure notice lives in matrix-notify.yml.
+    assert "GH_TOKEN" not in text
 
 
 def test_the_workflow_runs_weekly_on_demand_and_when_the_release_workflow_calls_it(doc):

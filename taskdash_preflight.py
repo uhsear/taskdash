@@ -164,7 +164,9 @@ def check_privileges(ctx: Context) -> Result:
         return blocked
     privileges = getattr(ctx.gis.users.me, "privileges", None)
     if not isinstance(privileges, (list, tuple, set)) or not privileges:
-        return FAIL, "could not read privileges; confirm in ArcGIS Online"
+        return FAIL, (f"could not read privileges. Run {command_text('signin', '--apply')}, then ask an administrator to check that "
+                      "the account role has the privileges INSTALL.md lists. "
+                      + see_troubleshooting("Preflight ends with exit code 1"))
     missing = [f"{key} ({what})" for key, what in REQUIRED_PRIVILEGES if key not in privileges]
     if missing:
         return FAIL, ("account lacks privilege(s): " + ", ".join(missing)
@@ -985,7 +987,9 @@ def run_check(check: Callable[[Context], Result], ctx: Context) -> Result:
         return check(ctx)
     except (Exception, SystemExit) as exc:  # noqa: BLE001 - one broken check must not hide the rest
         text = exc.code if isinstance(exc, SystemExit) else exc
-        return FAIL, f"{type(exc).__name__}: {text}"
+        return FAIL, (f"{type(exc).__name__}: {text}. This check stopped unexpectedly. Run {command_text('preflight')} "
+                      "again from the task account. If it repeats, report the version and this line as README.md "
+                      "Issues says. " + see_troubleshooting("Preflight ends with exit code 1"))
 
 
 # A check that cannot answer when the check it reads from failed. It prints [--] and is not counted, so a

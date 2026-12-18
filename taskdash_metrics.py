@@ -8,6 +8,7 @@ Each log file is treated as one run; its modification time is the observation ti
 from __future__ import annotations
 
 import functools
+import hashlib
 import json
 import logging
 import ntpath
@@ -1078,8 +1079,24 @@ def _resolve_metrics(
             metrics[key] = _pick_occurrence(hits)
             continue
         for section, section_hits in by_section.items():
-            metrics[f"{section}_{key}" if section else key] = _pick_occurrence(section_hits)
+            metrics[_capped_section_key(section, key)] = _pick_occurrence(section_hits)
     return metrics
+
+
+# metric_key is 150 characters wide in TaskMetrics and TaskMetricChange.
+_METRIC_KEY_MAX = 150
+
+
+def _capped_section_key(section: Optional[str], key: str) -> str:
+    """"section_key", trimmed to the column width. A trimmed key ends in a hash of the full key,
+    so two long keys that share a prefix stay distinct under the unique index."""
+    if not section:
+        return key
+    full = f"{section}_{key}"
+    if len(full) <= _METRIC_KEY_MAX:
+        return full
+    digest = hashlib.sha1(full.encode("utf-8")).hexdigest()[:8]
+    return f"{full[:_METRIC_KEY_MAX - 9]}_{digest}"
 
 
 def scan_log_file(path: Path, max_lines: int, task_settings: Optional[Dict[str, Any]] = None,
@@ -1335,8 +1352,12 @@ def _leading_line_time(line: str) -> Optional[datetime]:
         stamp = datetime.fromisoformat(match.group("ts").replace(",", "."))
     except ValueError:
         return None
-    # A naive stamp is the server's local time: astimezone() reads it that way.
-    return stamp.astimezone(timezone.utc)
+    # A naive stamp is the server's local time: astimezone() reads it that way. On Windows it
+    # raises OSError for years before 1970 or far in the future (0001-01-01, 9999-12-31).
+    try:
+        return stamp.astimezone(timezone.utc)
+    except (ValueError, OverflowError, OSError):
+        return None
 
 
 def _count_recent_debug_lines(
@@ -1642,11 +1663,16 @@ def build_metric_rows(
     listing_cache: Dict[str, List[Path]] = {}
     for plan in task_plans:
         task_full_name = plan["task"].get("task_full_name")
-        task_rows, summary_entry = _scan_task_logs(
-            plan, dir_task_owners, host_name=host_name, days_back=days_back,
-            max_files_per_task=max_files_per_task, max_lines_per_file=max_lines_per_file, now=now,
-            own_logs_dir=own_logs_dir, examined=examined, listing_cache=listing_cache,
-        )
+        try:
+            task_rows, summary_entry = _scan_task_logs(
+                plan, dir_task_owners, host_name=host_name, days_back=days_back,
+                max_files_per_task=max_files_per_task, max_lines_per_file=max_lines_per_file, now=now,
+                own_logs_dir=own_logs_dir, examined=examined, listing_cache=listing_cache,
+            )
+        except Exception as exc:  # one unreadable log must not end the whole collection
+            emit(f"WARNING: could not scan the logs of task {task_full_name!r}; skipping it "
+                 f"({type(exc).__name__}: {exc}).")
+            continue
         metric_rows.extend(task_rows)
         if summary_entry is not None:
             log_summary[task_full_name] = summary_entry

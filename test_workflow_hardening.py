@@ -43,18 +43,19 @@ def test_top_level_permissions_are_read_only(name):
     assert re.search(r"^permissions:\n  contents: read\n(?!  )", text, flags=re.M)
 
 
-def test_only_the_publish_job_can_write_and_it_waits_for_the_tests_the_matrix_the_build_and_the_signing():
+def test_only_the_publish_and_verify_jobs_can_write_and_publish_waits_for_every_gate():
     text = _text("release.yml")
     assert "contents: write" not in _text("install.yml")
     jobs = _jobs(text)
-    assert set(jobs) == {"test", "matrix", "wheel", "build", "sign", "publish"}
-    assert [n for n, body in jobs.items() if "contents: write" in body] == ["publish"]
-    assert text.count("contents: write") == 1
-    assert re.search(r"needs: \[test, matrix, build, sign\]", jobs["publish"])
+    assert set(jobs) == {"guard", "test", "matrix", "install", "wheel", "build", "sign", "publish", "verify"}
+    assert [n for n, body in jobs.items() if "contents: write" in body] == ["publish", "verify"]
+    assert text.count("contents: write") == 2
+    assert re.search(r"needs: \[test, matrix, install, build, sign\]", jobs["publish"])
     assert re.search(r"needs: \[?build\]?", jobs["sign"])
     assert re.search(r"needs: \[?wheel\]?", jobs["build"])
     assert re.search(r"needs: \[?test\]?", jobs["wheel"])
     assert "gh release create" in jobs["publish"] and "gh release create" not in jobs["build"]
+    assert "install.yml" in jobs["install"]
 
 
 def test_release_runs_the_same_full_suite_as_the_install_workflow():
@@ -132,7 +133,8 @@ def test_build_job_makes_a_cyclonedx_sbom_from_a_clean_venv_with_the_wheel_insta
     assert re.search(r'pip install "cyclonedx-bom==\d+\.\d+\.\d+"', build)
     assert "-m venv" in build
     # The venv gets the locked packages first, then the wheel without a second resolve.
-    assert build.index("--require-hashes -r") < build.index("--no-deps")
+    sbom_step = build[build.index("-m venv"):]
+    assert sbom_step.index("--require-hashes -r") < sbom_step.index("--no-deps")
     sbom = re.search(r"cyclonedx-py environment .+", build).group(0)
     assert "--of JSON" in sbom and ".cdx.json" in sbom
     assert build.index("-m venv") < build.index("cyclonedx-py environment")
@@ -209,9 +211,10 @@ def test_test_dependencies_pin_the_arcgis_major_version():
     assert 'pip install "arcgis>=2.4,<3" pytest' in _text("install.yml")
 
 
-def test_gitleaks_archive_is_verified_against_its_checksums_before_extraction():
+def test_gitleaks_archive_is_verified_against_a_fixed_checksum_before_extraction():
     step = _jobs(_text("install.yml"))["secrets-scan"]
-    assert "checksums.txt" in step
+    assert re.search(r"expected=[0-9a-f]{64}\n", step)
+    assert "checksums.txt" not in step.replace("gitleaks_<version>_checksums.txt", "")
     assert step.index("sha256sum -c") < step.index("tar -xz")
 
 

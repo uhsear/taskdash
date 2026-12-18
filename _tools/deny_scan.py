@@ -7,7 +7,7 @@ Target: stdout (file:line hits); exit code 1 on any hit, 2 on a bad argument
     python _tools/deny_scan.py tests/fixtures
     python _tools/deny_scan.py . --extra-list <path to the private list>
 
-The generic list names the reference install's identifiers. The private list of real names lives
+The generic list names organization-specific terms. The private list of real names lives
 outside the repository and is passed by path (one term per line, blank lines and # comments
 skipped); this script never creates or prints it. A hit prints a generic term, or "private term #N"
 for the Nth term of the private list, and never the line, so a private term cannot leak through the
@@ -22,7 +22,8 @@ import sys
 from pathlib import Path
 from typing import Iterator, List, Optional, Sequence
 
-GENERIC_DENY = ("Marion", "marionfl", "GISTASKS", "MCP-", "GIS_Work", ".sde", "ServiceSupport")
+# Organization names belong only in the private list: naming them here would publish them.
+GENERIC_DENY = (".sde",)
 SKIP_DIRS = {".git", "__pycache__", ".pytest_cache"}
 
 

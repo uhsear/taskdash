@@ -215,7 +215,7 @@ lists the same packages. Keep it if your organization asks for one.
 The install takes a few minutes. It ends with a line that starts `Successfully installed` and
 names `taskdash-<version>`. Lines that start `[notice] A new release of pip is available` are
 harmless; you do not need to upgrade pip. The last command prints `TaskDash <version>`, for example
-`TaskDash 1.2.0`.
+`TaskDash 1.2.1`.
 
 TaskDash keeps its config, logs and state in the folder it starts in. **Run these two lines in every
 new PowerShell window before you use `$td`:**

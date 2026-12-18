@@ -1008,6 +1008,10 @@ powershell.exe -ExecutionPolicy Bypass -File C:\TaskDash\venv\share\taskdash\ins
     -InstallDir C:\TaskDash -Python C:\TaskDash\venv\Scripts\taskdash.exe -User NEW-COMPUTER\svc-taskdash -Replace
 ```
 
+To skip the password prompt, pass `-Credential` with a `PSCredential` object, for example from
+`Get-Credential`. The script then takes the account name from the object and ignores `-User`. It
+uses the password only for the `Password` logon type, which is the default.
+
 The step moves the inventory rows only. The history tables (`TaskRuns`, `TaskMetrics`,
 `TaskChanges` and `CollectorRuns`) keep the old name, and their rows age out under the `retention`
 keys. The `MetricChange` table keeps the old name too. Its rows age out under

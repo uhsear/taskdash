@@ -718,15 +718,23 @@ or
 
 > `<label>` `<adds, updates or deletes>` failed: `<ArcGIS error>` -- check field lengths and types against the table schema.
 
+or
+
+> `<label>` `<adds, updates or deletes>` failed: Field '`<name>`' has unsafe html content. -- the service refused a text value that its HTML filter would change. Read the field name in the error and remove any '<' markup from that task text.
+
 **Cause.** ArcGIS accepted the request but rejected a row. The first form means a row with the
-same key is already stored. The second form covers every other row error. A value that does not
-fit its field is one cause.
+same key is already stored. The third form means a text value held markup that the service
+filter would change. TaskDash replaces every `<` before it writes, so this form is rare. The
+second form covers every other row error. A value that does not fit its field is one cause.
 
 **Fix.**
 
 1. In the first form, wait for the next run. It finds the stored row and updates it. If the message
    repeats, search the table in ArcGIS Online for the key in the error.
-2. In the second form, run `taskdash collect --migrate`. It lists the fields that the service
+2. In the third form, find the task named in the error. Remove markup such as `<script` or
+   `<iframe` from its description, action or log text. Report the text pattern if the message
+   repeats after the TaskDash version is current.
+3. In the second form, run `taskdash collect --migrate`. It lists the fields that the service
    lacks. If it lists missing fields, run `taskdash collect --migrate --apply`.
 3. Also look in the log for `WARNING: schema type mismatch`. That line names a field whose type in
    the service differs from the type that TaskDash writes. The migration never changes a field
@@ -1422,6 +1430,10 @@ These warnings explain why an alert could not be sent. The steps in
 - `WARNING: <path> vanished during scanning; skipping this file.` and
   `WARNING: <path> vanished during scanning; skipping <task>.` A task deleted its log while
   TaskDash read it. No action is needed unless it repeats.
+- `WARNING: could not scan the logs of task '<task>'; skipping it (<error type>: <error>).`
+  TaskDash could not read the logs of one task, so it collects no log metrics for that task. The
+  other tasks are not affected. Read the error text. Fix the folder permission or the log file,
+  then run again.
 - `WARNING: could not remove the temporary file <path> (<error>). Delete it by hand.` TaskDash could
   not delete a short-lived file in its install folder. Delete the file.
 

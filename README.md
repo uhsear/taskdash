@@ -57,6 +57,7 @@ also runs the offline passes on 500 synthetic tasks. ArcGIS Enterprise is not te
 - [Password rotation guide](docs/ROTATE.md)
 - [IT and security approval sheet](docs/APPROVAL.md)
 - [Introduction](docs/INTRODUCTION.md)
+- [Questions and answers](docs/INTRODUCTION.md#questions-and-answers)
 - [Configuration reference](docs/CONFIGURE.md)
 - [Use guide](docs/USE.md)
 - [Troubleshooting](docs/TROUBLESHOOTING.md)

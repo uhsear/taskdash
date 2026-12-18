@@ -144,7 +144,7 @@ def test_privileges_missing_names_the_privilege():
 def test_privileges_unreadable(value):
     gis = FakeGis()
     gis.users.me.privileges = value
-    assert pf.check_privileges(make_ctx(gis=gis)) == (pf.FAIL, "could not read privileges; confirm in ArcGIS Online")
+    assert pf.check_privileges(make_ctx(gis=gis)) == (pf.FAIL, "could not read privileges. Run `taskdash signin --apply`, then ask an administrator to check that the account role has the privileges INSTALL.md lists. See TROUBLESHOOTING.md, section Preflight ends with exit code 1.")
 
 
 def test_network_checks_fail_without_a_sign_in():
@@ -1050,3 +1050,12 @@ def test_version(capsys):
     with pytest.raises(SystemExit) as exc:
         pf.main(["--version"])
     assert exc.value.code == 0 and "TaskDash" in capsys.readouterr().out
+
+
+def test_a_crashed_check_says_what_to_do():
+    def boom(ctx):
+        raise ValueError("bad")
+    status, message = pf.run_check(boom, make_ctx())
+    assert status == pf.FAIL
+    assert message.startswith("ValueError: bad. This check stopped unexpectedly. Run `taskdash preflight` again")
+    assert "See TROUBLESHOOTING.md" in message

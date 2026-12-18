@@ -7,8 +7,10 @@
 # The repository is public, so this release is the public release. Earlier releases were copied by
 # hand to uhsear/taskdash-releases; that copy step is gone. docs/RELEASING.md lists every step.
 # A tag with a hyphen (v1.0.0-rc1) makes a pre-release, and its wheel version is 1.0.0rc1 (PEP 440).
-# Only the publish job can write. It runs after the full test suite, the CI matrix of matrix.yml,
-# the build and the signing all pass.
+# Only the publish and verify jobs can change the repository. Publish runs after the commit check,
+# the full test suite, the CI matrix of matrix.yml, the install checks of install.yml, the build
+# and the signing all pass. It creates the release as a draft. The verify job downloads the draft's
+# files, checks them, and only then makes the release public.
 # Only the sign job can request an OIDC token. It signs the wheel and SHA256SUMS.txt with Sigstore.
 name: release
 
@@ -20,7 +22,23 @@ permissions:
   contents: read
 
 jobs:
+  # A pushed tag must point at a commit of the main branch, so a tag on a side branch never ships.
+  guard:
+    runs-on: ubuntu-latest
+    env:
+      SHA: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check that the tagged commit is on the main branch
+        run: |
+          git merge-base --is-ancestor "$SHA" origin/main || { echo "::error::The tagged commit $SHA is not on origin/main. Merge it to main, delete the tag, and tag the merged commit."; exit 1; }
+
   test:
+    needs: guard
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -37,12 +55,21 @@ jobs:
         run: python -m pip install "arcgis>=2.4,<3" pytest "pyyaml>=6,<7"
 
       - name: Run the full suite
-        run: python -m pytest -q -p no:cacheprovider
+        run: python -m pytest -q -p no:cacheprovider -rs
 
   # The CI matrix of matrix.yml: the suite on two images and three Pythons, and the environment legs.
   # The publish job waits for it, so a tag that breaks another Python or locale never ships.
   matrix:
+    needs: guard
     uses: ./.github/workflows/matrix.yml
+    permissions:
+      contents: read
+
+  # The install checks of install.yml: the clean install, the upgrade and rollback, the suite in
+  # three time zones and the secrets scan. Publish waits for them as well.
+  install:
+    needs: guard
+    uses: ./.github/workflows/install.yml
     permissions:
       contents: read
 
@@ -130,6 +157,15 @@ jobs:
           python -m pip install "pip-tools==7.6.2"
           python -m piptools compile --generate-hashes --strip-extras --extra smtp --output-file dist/requirements.lock pyproject.toml
           if ($LASTEXITCODE) { throw "pip-compile exited $LASTEXITCODE. A dependency may have no Windows 3.13 wheel; read the output above." }
+
+      # A known vulnerability in a locked package stops the release. The lock pins every package with
+      # hashes, so pip-audit reads the pins and resolves nothing.
+      - name: Audit the locked dependencies
+        shell: powershell
+        run: |
+          python -m pip install "pip-audit==2.10.1"
+          python -m pip_audit -r dist/requirements.lock --require-hashes --disable-pip
+          if ($LASTEXITCODE) { throw "pip-audit exited $LASTEXITCODE. A locked package has a known vulnerability or the audit could not run; read the output above." }
 
       # The tool runs outside the venv, so the SBOM lists the installed wheel and its locked
       # packages, not the SBOM tool.
@@ -229,8 +265,9 @@ jobs:
           path: dist/*.sigstore.json
           if-no-files-found: error
 
+  # Creates the release as a draft. Nobody sees a draft, so the verify job can check its files first.
   publish:
-    needs: [test, matrix, build, sign]
+    needs: [test, matrix, install, build, sign]
     runs-on: windows-latest
     permissions:
       contents: write
@@ -256,5 +293,72 @@ jobs:
         run: |
           $flags = @()
           if ($env:TAG -match '-|\d(a|b|rc)\d+$') { $flags += "--prerelease" }
-          gh release create $env:TAG dist\taskdash-*.whl dist\requirements.lock dist\*.cdx.json dist\Install-TaskDash.ps1 dist\taskdash-docs-*.zip dist\SHA256SUMS.txt dist\*.sigstore.json --title "TaskDash $env:TAG" --notes-file dist\release-notes.md @flags
+          gh release create $env:TAG dist\taskdash-*.whl dist\requirements.lock dist\*.cdx.json dist\Install-TaskDash.ps1 dist\taskdash-docs-*.zip dist\SHA256SUMS.txt dist\*.sigstore.json --draft --title "TaskDash $env:TAG" --notes-file dist\release-notes.md @flags
           if ($LASTEXITCODE) { throw "gh release create exited $LASTEXITCODE." }
+
+  # Checks the files that GitHub holds, not the files of the build. Only a pass makes the draft public.
+  # GitHub shows a draft only to a token with write access, so the job has it. Only the download step
+  # and the last step get it as GH_TOKEN, so the steps that install and run tools cannot read it.
+  # The setup-python step still receives it through the default of its token input, which that
+  # action uses only to read the list of Python versions.
+  verify:
+    needs: publish
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ github.ref_name }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.13"
+
+      - name: Download the draft files
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download "$TAG" --dir release
+
+      - name: Check every file against SHA256SUMS.txt
+        shell: bash
+        working-directory: release
+        run: |
+          grep -q " taskdash-[^ ]*-py3-none-any.whl$" SHA256SUMS.txt || { echo "::error::SHA256SUMS.txt does not list the wheel."; exit 1; }
+          # sha256sum -c checks only the listed files, so a file left out of the list would ship unchecked.
+          for file in *; do
+            case "$file" in SHA256SUMS.txt|*.sigstore.json) continue ;; esac
+            grep -qF "$file" SHA256SUMS.txt || { echo "::error::SHA256SUMS.txt does not list $file."; exit 1; }
+          done
+          sha256sum -c SHA256SUMS.txt
+
+      # The signer is the release workflow at this tag, the identity that docs/INSTALL.md tells readers to pin.
+      - name: Verify the Sigstore bundles of the wheel and of SHA256SUMS.txt
+        shell: bash
+        working-directory: release
+        run: |
+          python -m pip install "sigstore==4.5.0"
+          identity="https://github.com/uhsear/taskdash/.github/workflows/release.yml@refs/tags/$TAG"
+          for file in taskdash-*-py3-none-any.whl SHA256SUMS.txt; do
+            python -m sigstore verify github --cert-identity "$identity" --bundle "$file.sigstore.json" "$file"
+          done
+
+      - name: Run the installer in check mode with the draft's wheel
+        shell: powershell
+        working-directory: release
+        run: |
+          $ErrorActionPreference = "Continue"
+          $wheel = Get-ChildItem taskdash-*-py3-none-any.whl | Select-Object -First 1
+          $output = powershell -NoProfile -ExecutionPolicy Bypass -File .\Install-TaskDash.ps1 -InstallDir C:\TaskDashInstallCheck -Wheel $wheel.FullName -TaskAccount "$env:COMPUTERNAME\ci_installer" 2>&1 | Out-String
+          $code = $LASTEXITCODE
+          Write-Host $output
+          if ($code -ne 0) { throw "Install-TaskDash.ps1 in check mode exited $code. Read its output above." }
+          if ($output -notmatch "SHA-256 matches SHA256SUMS.txt") { throw "The installer did not check the wheel against SHA256SUMS.txt." }
+          if ($output -notmatch "CHECK MODE") { throw "The installer did not finish in check mode." }
+          if (Test-Path C:\TaskDashInstallCheck) { throw "Check mode created C:\TaskDashInstallCheck." }
+
+      - name: Make the release public
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release edit "$TAG" --draft=false

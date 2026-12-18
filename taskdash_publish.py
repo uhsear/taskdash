@@ -731,10 +731,27 @@ def mask_summary(text: Any, privacy: Optional[Dict[str, Any]]) -> Any:
     return text
 
 
+# ArcGIS refuses a string field whose HTML sanitizer would change it ("unsafe html content").
+# Probed on a hosted table: <script, <iframe, <style and <img ... onerror= are refused; '&', '>',
+# entities, quotes and <b>/<a href> are accepted. The refusal that failed four runs in a row came
+# from a short-lived task whose text was gone before anyone could read it, so the refused set is
+# not fully known: every '<' is swapped for the single left angle quote, which keeps the text
+# readable and keeps its length.
+# "<redacted>" is the scrubber's own marker, already stored for months without a refusal, so it stays.
+_TAG_OPEN = re.compile(r"<(?!redacted>)")
+
+
+def sanitize_html_text(value: Any) -> Any:
+    """value with every '<' (except the "<redacted>" marker) replaced by U+2039; non-strings pass through."""
+    return _TAG_OPEN.sub("‹", value) if isinstance(value, str) else value
+
+
 def prepare_rows(rows: Sequence[Dict[str, Any]], table_name: str, collected_at: str,
                  privacy: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
     """Convert ISO timestamps to epoch millis, stamp collection time, scrub secrets from
-    free-text fields and blank the fields the privacy switches hide."""
+    free-text fields, make strings safe for the service's HTML sanitizer and blank the fields
+    the privacy switches hide. Every write goes through here, on adds and updates alike; the
+    definition hash is computed from the raw values before, so it never sees the substitution."""
     date_fields = DATE_FIELDS[table_name]
     specs = TABLE_SPECS[table_name][0]()
     valid = {f["name"] for f in specs} - {"OBJECTID"}
@@ -750,7 +767,7 @@ def prepare_rows(rows: Sequence[Dict[str, Any]], table_name: str, collected_at: 
         for key, value in merged.items():
             if key not in valid:
                 continue
-            value = _published_value(key, value, hidden, scrubbed, lengths, privacy)
+            value = sanitize_html_text(_published_value(key, value, hidden, scrubbed, lengths, privacy))
             clean[key] = to_epoch_millis(value) if key in date_fields else value
         prepared.append(clean)
     return prepared
@@ -2116,8 +2133,8 @@ def upsert_by_key(
                 adds=[{"attributes": r} for r in state["adds"]] or None,
                 updates=[{"attributes": r} for r in state["updates"]] or None,
                 rollback_on_failure=True)
-            raise_on_edit_failure(result, "adds", label)
-            raise_on_edit_failure(result, "updates", label)
+            raise_on_edit_failure(result, "adds", label, state["adds"])
+            raise_on_edit_failure(result, "updates", label, state["updates"])
             return result
 
         def before_retry(state=state):
@@ -2439,7 +2456,8 @@ def sync_inventory(table: Any, rows: List[Dict[str, Any]], host_name: str, *,
                 deletes=",".join(str(o) for o in state["deletes"]) if state["deletes"] else None,
                 rollback_on_failure=True)
             for kind in ("adds", "updates", "deletes"):
-                raise_on_edit_failure(result, kind, label)
+                raise_on_edit_failure(result, kind, label,
+                                      state[kind] if kind != "deletes" else None)
             return result
 
         def before_retry(state=state):
@@ -2505,6 +2523,32 @@ def target_file_name(name: str, target: str) -> str:
         return name
     base = Path(name)
     return f"{base.stem}_{target}{base.suffix}"
+
+
+MISSED_STATE_FILE = "missed_state.json"
+
+
+def _read_missed_state(path: Path, quarantine: bool) -> Optional[Dict[str, Any]]:
+    """The saved missed-run counts, or None (no baseline) when missing or corrupt. A corrupt file
+    is renamed aside, never deleted; quarantine=False leaves it for a read-only run."""
+    if not path.exists():
+        return None
+    try:
+        state = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(state, dict):
+            return state
+        problem = "it does not hold a JSON object"
+    except (OSError, ValueError) as exc:
+        problem = f"it cannot be read ({type(exc).__name__})"
+    if quarantine:
+        kept = path.with_name(f"{path.name}.corrupt-{utc_now():%Y%m%d%H%M%S}")
+        try:
+            os.replace(path, kept)
+        except OSError as exc:
+            logging.warning(f"{path} could not be renamed aside ({type(exc).__name__}); "
+                            "the next clean publish overwrites it.")
+    logging.warning(f"{path} was ignored: {problem}. Missed-run counts start again from this run.")
+    return None
 
 
 def _saved_event_read_mark(path: Path) -> int:
@@ -2821,7 +2865,9 @@ def interactive_pattern(scheduler: Dict[str, Any]) -> str:
 def collect_everything(config: Dict[str, Any], fixture: Optional[Path],
                        min_record_id: int = 0, max_events: int = 0,
                        first_run_budget: bool = True, target: str = "prod",
-                       stored_durations: Optional[Dict[str, float]] = None) -> Dict[str, Any]:
+                       stored_durations: Optional[Dict[str, float]] = None,
+                       missed_state_path: Optional[Path] = None,
+                       quarantine_missed_state: bool = False) -> Dict[str, Any]:
     host_name = get_host_name(config)
     scheduler = config.get("scheduler", {})
     history = config.get("history", {})
@@ -2877,12 +2923,20 @@ def collect_everything(config: Dict[str, Any], fixture: Optional[Path],
     emit(f"Tasks after filtering: {len(filtered)}")
 
     descriptions = collect.load_descriptions()
+    # TD-149: a missed run flags a task only when the count rises. No path (a fixture replay)
+    # keeps the old lifetime rule (every task with a missed run is flagged) and saves nothing.
+    missed_rises: Optional[Dict[str, int]] = None
+    missed_state: Optional[Dict[str, Any]] = None
+    if missed_state_path is not None:
+        missed_rises, missed_state = collect.update_missed_state(
+            filtered, _read_missed_state(missed_state_path, quarantine_missed_state), audit_dt)
     inventory = collect.build_inventory_rows(
         filtered, host_name=host_name, descriptions=descriptions, audit_dt=audit_dt,
         overdue_grace_minutes=float(scheduler.get("overdue_grace_minutes",
                                                   collect.DEFAULT_OVERDUE_GRACE_MINUTES)),
         interactive_required_pattern=interactive_pattern(scheduler),
         hide_paths=privacy_hides(config.get("privacy"), "hide_paths"),
+        missed_rises=missed_rises,
         # A replayed capture's script paths belong to the captured host, not this one: checking
         # them here wrote false "script not found" config notes. LogonType and silent-skip checks
         # read only captured data and still run.
@@ -2938,7 +2992,7 @@ def collect_everything(config: Dict[str, Any], fixture: Optional[Path],
             "log_summary": log_summary, "execution_time_limits": execution_time_limits,
             "audit_dt": audit_dt, "event_log_error": event_log_error,
             "task_read_warning": task_read_warning, "event_gap_warning": event_gap,
-            "event_read_mark": event_read_mark}
+            "event_read_mark": event_read_mark, "missed_state": missed_state}
 
 
 def report_metrics(collected: Dict[str, Any]) -> None:
@@ -3171,8 +3225,8 @@ def detect_task_changes(
         # Both sides through the transform the stored copy went through (scrub, the 1000-character
         # cut) plus the summary masking: compared raw, a note holding a secret, a long note, or a
         # path that hide_paths now writes as "(path hidden)" logged cleared/added every hour.
-        text = _published_value("config_warnings", normalize_text(row.get("config_warnings")), set(),
-                                ("config_warnings",), {"config_warnings": 1000})
+        text = sanitize_html_text(_published_value("config_warnings", normalize_text(row.get("config_warnings")),
+                                                   set(), ("config_warnings",), {"config_warnings": 1000}))
         return [n for n in mask_summary(text, mask).split("; ") if n]
 
     def add(key: str, task_name: str, kind: str, old_summary: str = "", new_summary: str = "") -> None:
@@ -3638,7 +3692,7 @@ def plan_scrub_history(rows: Sequence[Dict[str, Any]], table_name: str,
         for key in set(scrubbed) | hidden:
             if key not in row:
                 continue
-            value = _published_value(key, row[key], hidden, scrubbed, lengths, privacy)
+            value = sanitize_html_text(_published_value(key, row[key], hidden, scrubbed, lengths, privacy))
             # None and "" are both blank; rewriting one as the other is churn, not privacy.
             if normalize_text(value) != normalize_text(row[key]):
                 change[key] = value
@@ -4143,13 +4197,16 @@ def _run_publish(args: argparse.Namespace, config: Dict[str, Any], log_dir: Path
         why = "--full-history" if args.full_history else "No usable watermark"
         emit(f"{why}: reading the event-log window with up to {max_events} events.")
 
+    missed_state_path = resolve_log_dir(config) / target_file_name(MISSED_STATE_FILE, args.target)
     # A dry run writes nothing, so it must not save a halved budget either.
     stored_durations = (_fetch_stored_durations(tables[TABLE_INVENTORY], get_host_name(config))
                         if item is not None and TABLE_INVENTORY in tables else None)
     collected = collect_everything(config, Path(args.fixture) if args.fixture else None,
                                    min_record_id=watermark, max_events=max_events,
                                    first_run_budget=args.apply and preflight_error is None, target=args.target,
-                                   stored_durations=stored_durations)
+                                   stored_durations=stored_durations,
+                                   missed_state_path=None if args.fixture else missed_state_path,
+                                   quarantine_missed_state=args.apply and preflight_error is None)
     report(collected)
     if args.show_metrics:
         report_metrics(collected)
@@ -4227,6 +4284,11 @@ def _run_publish(args: argparse.Namespace, config: Dict[str, Any], log_dir: Path
     if (publish_error is None and metrics_plan is not None
             and not publish_counts.get("metric_change_failed")):
         atomic_write_json(metrics_state_path, metrics_plan["state"])
+    # Same rule: a fixture replay never saves missed-run counts. The file name carries the target,
+    # so a test run keeps its own baseline apart from prod.
+    if (publish_error is None and not args.fixture
+            and collected.get("missed_state") is not None):
+        atomic_write_json(missed_state_path, collected["missed_state"])
     # Same rule as the watermark: a read that was not published is read again, so it is not marked.
     if publish_error is None and event_log_error is None and collected.get("event_read_mark"):
         atomic_write_json(resolve_log_dir(config) / target_file_name(EVENT_READ_MARK_FILE, args.target),
@@ -4294,7 +4356,9 @@ def run_preview_alert(args: argparse.Namespace, config: Dict[str, Any], log_dir:
     collected = collect_everything(
         config, Path(args.fixture) if args.fixture else None,
         max_events=int(config.get("history", {}).get("first_run_max_events", config_default("history.first_run_max_events"))),
-        first_run_budget=False)   # a preview publishes nothing, so it must not halve or clear the hourly run's budget
+        first_run_budget=False,   # a preview publishes nothing, so it must not halve or clear the hourly run's budget
+        # Read-only: the preview judges missed runs against the hourly run's saved counts.
+        missed_state_path=None if args.fixture else resolve_log_dir(config) / target_file_name(MISSED_STATE_FILE, "prod"))
     report(collected)
     preview_alert(collected, config, log_dir)
     if collected.get("event_log_error") is not None:
