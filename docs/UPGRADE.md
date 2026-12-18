@@ -19,6 +19,14 @@ cloned ArcGIS Pro environment instead" in [INSTALL.md](INSTALL.md) describes.
 
 ## Upgrade
 
+The tags `v1.2.1` and `v1.2.2` were never published, so no release page lists them. Release 1.2.3
+holds the code of `v1.2.1`. To move from 1.2.0, go straight to 1.2.3. This move does not change the
+schema, so `collect --migrate --apply` adds nothing. After the first run of 1.2.3, rebuild the
+dashboard, as step 12 describes, to get the corrected heartbeat tile.
+
+The first run of 1.2.3 writes `missed_state.json` in the log folder. That run takes each task's
+missed-run count as the baseline, so no task shows a missed-run Warning on it.
+
 ### Upgrade with the installer
 
 If you installed TaskDash with `Install-TaskDash.ps1`, the same script can upgrade it. The

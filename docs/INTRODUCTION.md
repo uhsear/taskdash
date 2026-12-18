@@ -241,7 +241,7 @@ See [CHANGELOG.md](../CHANGELOG.md) for the full history.
 
 ### Why does a task show Warning?
 
-Task Scheduler reported a missed run or a warning result code for the task. A task with no next run
+Task Scheduler reported a rise in the missed-run count or a warning result code for the task. A task with no next run
 time, when its schedule needs one, also shows Warning. No run failed, so the task counts under
 **Other warnings**, not **Failed (last run)**. Open the task in the **Task health** table and read its
 `Why` text. See "2. Read the tiles" in [USE.md](USE.md#2-read-the-tiles).

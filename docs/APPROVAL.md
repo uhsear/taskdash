@@ -74,7 +74,7 @@ temporary test task and removes it.
   ConstrainedLanguage mode, each PowerShell result passes through a temporary `.taskdash_ps_*.json`
   file. It holds task names and run data. TaskDash reads it and deletes it in the same call.
 - **Log folder** (`logging.log_dir`, default `Logs`): `taskdash_*.log`, `taskdash.lock`, `alert_state.json`,
-  `first_run_budget*.json`, `event_read_mark*.json`, `metrics_state*.json`, `collector_runs_pending_*.json`,
+  `first_run_budget*.json`, `event_read_mark*.json`, `metrics_state*.json`, `missed_state*.json`, `collector_runs_pending_*.json`,
   `alert_preview_*.txt`, `dashboard_backup_*.json`, `bootstrap.log` and `bootstrap_FAIL_*.log`. The
   `preflight --as-task --apply` command also writes `preflight_as_task_*.txt` there, readable by
   the task account, you and administrators, and deletes it when the check ends.

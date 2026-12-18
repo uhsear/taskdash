@@ -69,10 +69,13 @@ removed. That copy step is gone: the release workflow publishes to the public re
    - `verify` downloads the draft files and checks them as step 1 to 3 of the next part describe.
      Only when all checks pass does it make the release public with `gh release edit --draft=false`.
    - The build also runs `pip-audit` on `requirements.lock`. A known vulnerability fails the build.
-3. If the check of the tag against the package version fails, fix `TASKDASH_VERSION` or the tag. Delete
-   the tag in the repository, then tag again.
-4. If `verify` fails, the draft stays hidden. Read the failed step, then delete the draft release and
-   the tag, fix the cause, and tag again.
+3. A tag ruleset named `protect release tags` covers every `v*` tag. It blocks deleting a tag and
+   moving it. A tag that failed is never reused. Fix the cause, raise the version, and tag the new
+   version. Release 1.2.3 followed the unpublished tags `v1.2.1` and `v1.2.2` in this way.
+4. If the check of the tag against the package version fails, fix `TASKDASH_VERSION` on the main
+   branch. Then tag a new version, as step 3 says.
+5. If `verify` fails, the draft stays hidden. Read the failed step. Delete the draft release, keep
+   the tag, fix the cause, and release a new version.
 
 ## 4. Verify the release
 
@@ -95,7 +98,8 @@ by hand from a clean folder, with the files you download from the release page.
    .\Install-TaskDash.ps1 -InstallDir C:\TaskDash -Wheel .\taskdash-<version>-py3-none-any.whl -TaskAccount DOMAIN\svc-taskdash
    ```
 
-4. If any check fails, delete the release and do not announce it. Find the cause first.
+4. If any check fails, delete the release and do not announce it. The tag stays. Find the cause
+   first, then release a new version.
 
 ## 5. After the release
 
@@ -108,3 +112,7 @@ by hand from a clean folder, with the files you download from the release page.
 failed". GitHub disables a schedule after 60 days without activity in the repository. When the weekly
 run stops, open the Actions tab, select `ci-matrix`, and choose **Enable workflow**. The command
 `gh workflow enable matrix.yml` does the same.
+
+`dependabot.yml` makes Dependabot open a pull request every week. It updates the GitHub Actions and
+the pip dependencies. Each action is pinned to a commit, and Dependabot changes the commit and the
+version comment together. Review and merge these pull requests before the next release.

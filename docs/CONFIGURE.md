@@ -1045,10 +1045,13 @@ some example values. A type of "number" means a finite JSON number. TaskDash
 rejects a key of the wrong type.
 
 TaskDash also rejects a number outside its range, and the message names the key and the range. A
-count such as `upload.chunk_size` must be a whole number of 1 or more. `alerting.heartbeat_hour`
-must be a whole number from 0 to 23. `scheduler.collector_interval_minutes` and
-`scheduler.heartbeat_ignore_after_days` must be above 0. `scheduler.overdue_grace_minutes` must be
-from 0 to 525600. A key that lists `0` as a setting, such as `alerting.incident_digest_hours`,
+count such as `upload.chunk_size` must be a whole number of 1 or more. The same holds for
+`history.max_events_per_run`, `history.first_run_max_events` and `metrics.max_log_files_per_task`.
+`alerting.heartbeat_hour` must be a whole number from 0 to 23. `smtp.port` must be a whole number from
+1 to 65535. `alerting.shared_cause_min_tasks` must be a whole number of 0 or more.
+`scheduler.collector_interval_minutes`, `scheduler.heartbeat_ignore_after_days`, `history.days_back`,
+`metrics.days_back` and `powershell_timeout_seconds` must be above 0. `scheduler.overdue_grace_minutes`
+must be from 0 to 525600. A key that lists `0` as a setting, such as `alerting.incident_digest_hours`,
 accepts it.
 
 ### Top level
@@ -1139,7 +1142,7 @@ accepts it.
 | `retention.runs_days` | number | `90` | Days to keep rows in the runs table and the collector run table. `0` keeps every row. |
 | `retention.metrics_days` | number | `90` | Days to keep rows in the metrics table and the MetricChange table. `0` keeps every row. |
 | `retention.changes_days` | number | `365` | Days to keep rows in the changes table. `0` keeps every row. |
-| `logging.log_dir` | string | empty | Folder for the run logs. It also holds the state that TaskDash keeps between runs: `taskdash.lock`, `alert_state.json`, `first_run_budget*.json`, `event_read_mark*.json`, `metrics_state*.json`, `collector_runs_pending_*.json` and `dashboard_backup_*.json`. If empty, the `Logs` folder in the TaskDash folder. A relative path starts in the TaskDash folder. To move the folder, disable the collector task, move all of its files, change the key, then enable the task. A new, empty folder has no alert record, so the next run behaves like a first run. |
+| `logging.log_dir` | string | empty | Folder for the run logs. It also holds the state that TaskDash keeps between runs: `taskdash.lock`, `alert_state.json`, `first_run_budget*.json`, `event_read_mark*.json`, `metrics_state*.json`, `missed_state*.json`, `collector_runs_pending_*.json` and `dashboard_backup_*.json`. If empty, the `Logs` folder in the TaskDash folder. A relative path starts in the TaskDash folder. To move the folder, disable the collector task, move all of its files, change the key, then enable the task. A new, empty folder has no alert record, so the next run behaves like a first run. |
 | `logging.max_log_age_days` | number | `30` | Days to keep TaskDash's own log files. `0` or less keeps all. |
 
 ### `smtp`

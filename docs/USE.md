@@ -182,7 +182,8 @@ Read the three parts as follows:
   - **Warning:** Task Scheduler reports a missed run or a warning result code. A task with no next
     run time, when its schedule needs one, is also here.
     TaskDash shows the missed-run Warning when the missed-run count rises. It clears the Warning
-    24 hours after the last rise.
+    24 hours after the last rise. A new task shows no Warning on its first run. The first run after an
+    upgrade to 1.2.3 also shows none. These runs only set the starting count.
 
 A **Disabled** task never shows as failed. If a disabled task must run, enable it in Task Scheduler.
 

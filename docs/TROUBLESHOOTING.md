@@ -736,7 +736,7 @@ second form covers every other row error. A value that does not fit its field is
    repeats after the TaskDash version is current.
 3. In the second form, run `taskdash collect --migrate`. It lists the fields that the service
    lacks. If it lists missing fields, run `taskdash collect --migrate --apply`.
-3. Also look in the log for `WARNING: schema type mismatch`. That line names a field whose type in
+4. Also look in the log for `WARNING: schema type mismatch`. That line names a field whose type in
    the service differs from the type that TaskDash writes. The migration never changes a field
    type, so correct that field by hand.
 
@@ -1325,7 +1325,8 @@ These warnings explain why an alert could not be sent. The steps in
   Add an `smtp` object, or turn alerting off.
 - `WARNING: mail config not found at <path>.` and `WARNING: could not read mail config (<error>).`
   and `WARNING: mail config has no smtp server/from address.` The legacy mail file at
-  `alerting.mail_config_path` is missing, unreadable or incomplete. Move to the `smtp` object, as
+  `alerting.mail_config_path` is missing, unreadable or incomplete. Its `email settings` value may
+  also be something other than an object. Move to the `smtp` object, as
   [The legacy mail file warning](#the-legacy-mail-file-warning) describes.
 - `WARNING: smtp.user is set but the connection is unencrypted (smtp.starttls and smtp.ssl are both off); refusing to send the password. Enable smtp.starttls or smtp.ssl, or set smtp.allow_plaintext_auth to true to accept the risk.`
   TaskDash does not send a password over a plain connection. Turn on encryption.
@@ -1388,6 +1389,10 @@ These warnings explain why an alert could not be sent. The steps in
   TaskDash could not save the task change history for this run. The history has a gap for that run.
 - `WARNING: no task log resolved on this machine, so no metric key can be judged retired. Run --refresh-metrics on the task host.`
   Run `taskdash collect --refresh-metrics` on the computer that holds the task logs.
+- `WARNING: could not scan the logs of task '<task>'; skipping it (<error type>: <error>).` TaskDash
+  could not read the log of one task, for example a line with an impossible date. It skips that task's
+  log metrics for this run, and the other tasks run as usual. Read the error. If it repeats, remove
+  identifying values and report it, as the rule in [Issues](../README.md#issues) says.
 
 ### Run history and event log warnings
 
@@ -1787,6 +1792,15 @@ code is:
 A warning line starts with `[w]`, and a warning alone does not change the exit code. A line
 `[--] <check>: needs: <other check>` means that the other check failed, so this one could not run.
 Fix the other check. A missing sign-in is one problem, on the `credentials` line.
+
+Two `[!!]` lines have a fixed meaning:
+
+- `could not read privileges`: the signed-in account returned no privileges. Run `taskdash signin
+  --apply`. Then ask an administrator to check that the role of the account has the privileges that
+  [INSTALL.md](INSTALL.md) lists.
+- `This check stopped unexpectedly`: a check raised an error that it does not handle. The line starts
+  with the error type. Run `taskdash preflight` again from the task account. If it repeats, report
+  the version and that line, as the rule in [Issues](../README.md#issues) says.
 
 With `--enable-event-log`, the exit code is 1 in these cases:
 
