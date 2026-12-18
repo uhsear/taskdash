@@ -613,7 +613,8 @@ def test_overlapping_wrappers_both_run_and_a_failure_keeps_its_output(tmp_path, 
     assert first.returncode == 0 and second.returncode == 0
     assert b"another process" not in first_out + second.stdout + second.stderr
     logs = tmp_path / "Logs"
-    assert "stub ['20', '0']" in (logs / "bootstrap.log").read_text(encoding="utf-8")
+    evidence = (sorted(p.name for p in logs.iterdir()), first_out, second.stdout, second.stderr)
+    assert "stub ['20', '0']" in (logs / "bootstrap.log").read_text(encoding="utf-8"), evidence
 
     failed = subprocess.run(["cmd", "/c", wrapper, "0", "3"], capture_output=True, env=env)
     assert failed.returncode == 3
