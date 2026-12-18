@@ -152,7 +152,7 @@ sent only when `alerting.heartbeat_hour` is set. The example config sets it to 7
 
 ## Release notes
 
-### 1.2.2 (2026-12-18)
+### 1.2.3 (2026-12-18)
 
 Fixes and safer releases. A `<` in a task's actions no longer fails every run. A missed start shows
 a Warning only when the missed-run count rises, and the Warning clears after 24 hours. An

@@ -16,6 +16,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -595,26 +596,34 @@ def test_overlapping_wrappers_both_run_and_a_failure_keeps_its_output(tmp_path, 
     """cmd opens a redirect target exclusively: with one shared bootstrap.log the second
     instance printed 'being used by another process', never ran python, and exited 0."""
     shutil.copy(HERE / "run_taskdash.cmd", tmp_path)
+    # "wait" holds the run until the test creates the file "go", so the first run is still open when
+    # the second one ends. A timed sleep lost that race on CI legs where PowerShell started slowly.
     (tmp_path / "taskdash_publish.py").write_text(
-        "import sys, time\nprint('stub', sys.argv[1:], flush=True)\n"
-        "time.sleep(float(sys.argv[1]))\nsys.exit(int(sys.argv[2]))\n", encoding="utf-8")
+        "import pathlib, sys, time\nprint('stub', sys.argv[1:], flush=True)\n"
+        "end = time.monotonic() + 120\n"
+        "while sys.argv[1] == 'wait' and not pathlib.Path('go').exists() and time.monotonic() < end:\n"
+        "    time.sleep(0.1)\n"
+        "sys.exit(int(sys.argv[2]))\n", encoding="utf-8")
     wrapper = str(tmp_path / "run_taskdash.cmd")
     env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
     env["TASKDASH_PYTHON"] = interpreter
-    first = subprocess.Popen(["cmd", "/c", wrapper, "20", "0"], stdout=subprocess.PIPE,
+    logs = tmp_path / "Logs"
+    first = subprocess.Popen(["cmd", "/c", wrapper, "wait", "0"], stdout=subprocess.PIPE,
                              stderr=subprocess.STDOUT, env=env)
     try:
-        # The first run must still be sleeping when the second one ends. A 4 s sleep lost that race on
-        # slow CI runners, where PowerShell and Python start-up took longer than the margin.
-        subprocess.run(["powershell", "-NoProfile", "-Command", "Start-Sleep -Seconds 1.5"], check=True)
+        deadline = time.monotonic() + 120
+        while time.monotonic() < deadline and not any(
+                "stub ['wait'" in p.read_text(encoding="utf-8", errors="replace")
+                for p in logs.glob("bootstrap_*.log")):
+            time.sleep(0.1)
         second = subprocess.run(["cmd", "/c", wrapper, "0", "0"], capture_output=True, env=env)
     finally:
-        first_out = first.communicate(timeout=60)[0]
+        (tmp_path / "go").touch()
+        first_out = first.communicate(timeout=120)[0]
     assert first.returncode == 0 and second.returncode == 0
     assert b"another process" not in first_out + second.stdout + second.stderr
-    logs = tmp_path / "Logs"
     evidence = (sorted(p.name for p in logs.iterdir()), first_out, second.stdout, second.stderr)
-    assert "stub ['20', '0']" in (logs / "bootstrap.log").read_text(encoding="utf-8"), evidence
+    assert "stub ['wait', '0']" in (logs / "bootstrap.log").read_text(encoding="utf-8"), evidence
 
     failed = subprocess.run(["cmd", "/c", wrapper, "0", "3"], capture_output=True, env=env)
     assert failed.returncode == 3
